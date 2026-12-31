@@ -24,7 +24,7 @@
     "jsonwebtoken": "^9.0.2",
     "pg": "^8.13.1",
     "stripe": "^17.5.0",
-    "fedapay": "^2.0.0"
+    "fedapay": "^1.2.5"
   },
   "devDependencies": {}
 }
