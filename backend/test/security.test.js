@@ -30,3 +30,9 @@ test('FedaPay webhook signature is checked and transaction status is re-fetched'
   assert.match(source, /Transaction\.retrieve\(/);
   assert.match(source, /verified\.status/);
 });
+
+test('FedaPay SDK integration uses the documented transaction lookup method', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname,'../src/server.js'),'utf8');
+  assert.match(source, /Transaction\.retrieve\(transactionId\)/);
+  assert.doesNotMatch(source, /retrieveByMerchantReference/);
+});
