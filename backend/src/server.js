@@ -108,12 +108,12 @@ app.get('/api/vendor/products',auth,role('vendor'),vendorStore,asyncRoute(async(
 app.post('/api/vendor/products',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
   const name=clean(req.body.name,120), price=Number(req.body.priceXof), stock=Number(req.body.stock);
   if(!name || !Number.isSafeInteger(price) || price<0 || !Number.isInteger(stock) || stock<0) return res.status(400).json({error:'Nom, prix XOF et stock invalides'});
-  const {rows}=await pool.query('INSERT INTO products(store_id,name,description,price_xof,stock,image_url) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[req.store.id,name,clean(req.body.description,2000),price,stock,clean(req.body.imageUrl,1000)||null]);
+  const {rows}=await pool.query('INSERT INTO products(store_id,name,description,sizes,price_xof,stock,image_url) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[req.store.id,name,clean(req.body.description,2000),clean(req.body.sizes,200),price,stock,clean(req.body.imageUrl,1000)||null]);
   res.status(201).json({product:rows[0]});
 }));
 app.patch('/api/vendor/products/:id',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
-  const {rows}=await pool.query('UPDATE products SET name=COALESCE($1,name),description=COALESCE($2,description),price_xof=COALESCE($3,price_xof),stock=COALESCE($4,stock),active=COALESCE($5,active),updated_at=NOW() WHERE id=$6 AND store_id=$7 RETURNING *',[
-    req.body.name===undefined?null:clean(req.body.name,120),req.body.description===undefined?null:clean(req.body.description,2000),
+  const {rows}=await pool.query('UPDATE products SET name=COALESCE($1,name),description=COALESCE($2,description),sizes=COALESCE($3,sizes),price_xof=COALESCE($4,price_xof),stock=COALESCE($5,stock),active=COALESCE($6,active),updated_at=NOW() WHERE id=$7 AND store_id=$8 RETURNING *',[
+    req.body.name===undefined?null:clean(req.body.name,120),req.body.description===undefined?null:clean(req.body.description,2000),req.body.sizes===undefined?null:clean(req.body.sizes,200),
     req.body.priceXof===undefined?null:Number(req.body.priceXof),req.body.stock===undefined?null:Number(req.body.stock),
     req.body.active===undefined?null:Boolean(req.body.active),req.params.id,req.store.id]);
   if(!rows[0]) return res.status(404).json({error:'Produit introuvable'}); res.json({product:rows[0]});
@@ -171,22 +171,90 @@ app.put('/api/vendor/ai/settings',auth,role('vendor'),vendorStore,asyncRoute(asy
     req.store.id,!!req.body.enabled,!!req.body.autoSend,clean(req.body.tone,40)||'professionnel',clean(req.body.language,12)||'fr',clean(req.body.instructions,3000)]);
   res.json({settings:rows[0]});
 }));
-app.post('/api/vendor/ai/reply',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
-  if(!process.env.OPENAI_API_KEY) return res.status(503).json({error:'Clé IA non configurée sur le serveur'});
-  const question=clean(req.body.message,2000); if(!question) return res.status(400).json({error:'Message client requis'});
-  const settings=(await pool.query('SELECT * FROM ai_settings WHERE store_id=$1',[req.store.id])).rows[0];
-  if(!settings?.enabled) return res.status(403).json({error:'Assistant désactivé pour cette boutique'});
-  const products=(await pool.query('SELECT name,description,price_xof,stock FROM products WHERE store_id=$1 AND active=true LIMIT 100',[req.store.id])).rows;
-  const system='Tu es le conseiller de la boutique '+req.store.name+'. Réponds en '+settings.language+', ton '+settings.tone+'. Utilise uniquement les données ci-dessous. Si une information manque, dis que le vendeur doit confirmer. Ne fabrique jamais un prix, une taille, un stock, une livraison ou une promesse. '+settings.instructions+'\nCatalogue réel: '+JSON.stringify(products);
+async function generateAssistantDraft(storeId, question, conversationId=null) {
+  if(!process.env.OPENAI_API_KEY) throw Object.assign(new Error('Clé IA non configurée sur le serveur'),{status:503});
+  const settings=(await pool.query('SELECT * FROM ai_settings WHERE store_id=$1',[storeId])).rows[0];
+  if(!settings?.enabled) return null;
+  const store=(await pool.query('SELECT name,description,shipping_info,faq_json FROM stores WHERE id=$1',[storeId])).rows[0];
+  const products=(await pool.query('SELECT name,description,sizes,price_xof,stock FROM products WHERE store_id=$1 AND active=true LIMIT 100',[storeId])).rows;
+  const system='Tu es le conseiller de la boutique '+store.name+'. Réponds en '+settings.language+', ton '+settings.tone+'. Base-toi exclusivement sur ces informations vérifiées. Si une information manque, demande au vendeur de confirmer. Ne fabrique jamais un prix, une taille, un stock, une livraison ou une promesse. '+settings.instructions+'\nPrésentation: '+store.description+'\nLivraison: '+store.shipping_info+'\nFAQ: '+JSON.stringify(store.faq_json)+'\nCatalogue réel: '+JSON.stringify(products);
   const response=await fetch((process.env.OPENAI_BASE_URL||'https://api.openai.com/v1')+'/chat/completions',{
     method:'POST',headers:{'Authorization':'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},
     body:JSON.stringify({model:process.env.OPENAI_MODEL||'gpt-4o-mini',temperature:0.2,messages:[{role:'system',content:system},{role:'user',content:question}]})
   });
   if(!response.ok) throw Object.assign(new Error('Le fournisseur IA a refusé la requête'),{status:502});
-  const data=await response.json(); const draft=clean(data.choices?.[0]?.message?.content,4000);
+  const data=await response.json(), draft=clean(data.choices?.[0]?.message?.content,4000);
   if(!draft) throw Object.assign(new Error('Réponse IA vide'),{status:502});
-  res.json({draft,requiresApproval:!settings.auto_send,autoSendConfigured:settings.auto_send});
+  await pool.query('INSERT INTO ai_usage_logs(store_id,conversation_id,model,prompt_tokens,completion_tokens) VALUES($1,$2,$3,$4,$5)',[storeId,conversationId,process.env.OPENAI_MODEL||'gpt-4o-mini',Number(data.usage?.prompt_tokens||0),Number(data.usage?.completion_tokens||0)]);
+  return {draft,autoSend:!!settings.auto_send};
+}
+app.post('/api/vendor/ai/reply',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
+  const question=clean(req.body.message,2000); if(!question) return res.status(400).json({error:'Message client requis'});
+  const result=await generateAssistantDraft(req.store.id,question);
+  if(!result) return res.status(403).json({error:'Assistant désactivé pour cette boutique'});
+  res.json({draft:result.draft,requiresApproval:true,autoSendConfigured:result.autoSend,notice:'Réponse générée en brouillon. Aucun message externe n’est envoyé par cette route.'});
 }));
+
+// Informations commerciales qui alimentent la base de connaissance de l’assistant.
+app.get('/api/vendor/store-profile',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query('SELECT name,description,phone,shipping_info,faq_json FROM stores WHERE id=$1',[req.store.id]); res.json({profile:rows[0]});
+}));
+app.put('/api/vendor/store-profile',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
+  const faq=Array.isArray(req.body.faq)?req.body.faq.slice(0,50).map(x=>({question:clean(x.question,300),answer:clean(x.answer,1000)})).filter(x=>x.question&&x.answer):[];
+  const {rows}=await pool.query('UPDATE stores SET name=$1,description=$2,phone=$3,shipping_info=$4,faq_json=$5 WHERE id=$6 RETURNING name,description,phone,shipping_info,faq_json',[
+    clean(req.body.name,100)||req.store.name,clean(req.body.description,2000),clean(req.body.phone,40),clean(req.body.shippingInfo,1500),JSON.stringify(faq),req.store.id]);
+  res.json({profile:rows[0]});
+}));
+
+// Messagerie intégrée client-vendeur avec assistant IA. L’envoi automatique ne concerne que ce chat interne.
+app.post('/api/customer/conversations',auth,role('customer'),asyncRoute(async(req,res)=>{
+  const storeId=clean(req.body.storeId,60), message=clean(req.body.message,2000);
+  if(!storeId||!message) return res.status(400).json({error:'Boutique et message requis'});
+  const exists=await pool.query('SELECT id FROM stores WHERE id=$1',[storeId]);
+  if(!exists.rowCount) return res.status(404).json({error:'Boutique introuvable'});
+  const conversation=(await pool.query('INSERT INTO conversations(store_id,customer_id,customer_name) VALUES($1,$2,$3) RETURNING *',[storeId,req.user.id,req.user.full_name])).rows[0];
+  await pool.query("INSERT INTO messages(conversation_id,sender_role,content,approved) VALUES($1,'customer',$2,true)",[conversation.id,message]);
+  let assistantPending=false;
+  try {
+    const generated=await generateAssistantDraft(storeId,message,conversation.id);
+    if(generated) {
+      await pool.query("INSERT INTO messages(conversation_id,sender_role,content,approved) VALUES($1,'assistant',$2,$3)",[conversation.id,generated.draft,generated.autoSend]);
+      assistantPending=!generated.autoSend;
+      if(assistantPending) await pool.query("UPDATE conversations SET status='waiting_vendor' WHERE id=$1",[conversation.id]);
+    }
+  } catch(e) { console.error('Assistant conversation error:',e.message); }
+  res.status(201).json({conversation,assistantPending});
+}));
+app.get('/api/customer/conversations',auth,role('customer'),asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query('SELECT c.*,s.name AS store_name FROM conversations c JOIN stores s ON s.id=c.store_id WHERE c.customer_id=$1 ORDER BY c.created_at DESC',[req.user.id]); res.json({conversations:rows});
+}));
+app.get('/api/customer/conversations/:id/messages',auth,role('customer'),asyncRoute(async(req,res)=>{
+  const owns=await pool.query('SELECT id FROM conversations WHERE id=$1 AND customer_id=$2',[req.params.id,req.user.id]);
+  if(!owns.rowCount) return res.status(404).json({error:'Conversation introuvable'});
+  const {rows}=await pool.query('SELECT id,sender_role,content,created_at FROM messages WHERE conversation_id=$1 AND approved=true ORDER BY created_at',[req.params.id]); res.json({messages:rows});
+}));
+app.get('/api/vendor/conversations',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query('SELECT c.*, (SELECT content FROM messages m WHERE m.conversation_id=c.id ORDER BY created_at DESC LIMIT 1) AS last_message FROM conversations c WHERE c.store_id=$1 ORDER BY c.created_at DESC LIMIT 200',[req.store.id]); res.json({conversations:rows});
+}));
+app.get('/api/vendor/conversations/:id/messages',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
+  const owns=await pool.query('SELECT id FROM conversations WHERE id=$1 AND store_id=$2',[req.params.id,req.store.id]);
+  if(!owns.rowCount) return res.status(404).json({error:'Conversation introuvable'});
+  const {rows}=await pool.query('SELECT * FROM messages WHERE conversation_id=$1 ORDER BY created_at',[req.params.id]); res.json({messages:rows});
+}));
+app.post('/api/vendor/conversations/:id/messages',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
+  const content=clean(req.body.content,2000); if(!content) return res.status(400).json({error:'Message requis'});
+  const owns=await pool.query('SELECT id FROM conversations WHERE id=$1 AND store_id=$2',[req.params.id,req.store.id]);
+  if(!owns.rowCount) return res.status(404).json({error:'Conversation introuvable'});
+  const {rows}=await pool.query("INSERT INTO messages(conversation_id,sender_role,content,approved) VALUES($1,'vendor',$2,true) RETURNING *",[req.params.id,content]);
+  await pool.query("UPDATE conversations SET status='open' WHERE id=$1",[req.params.id]); res.status(201).json({message:rows[0]});
+}));
+app.post('/api/vendor/conversations/:id/approve/:messageId',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
+  const owns=await pool.query('SELECT id FROM conversations WHERE id=$1 AND store_id=$2',[req.params.id,req.store.id]);
+  if(!owns.rowCount) return res.status(404).json({error:'Conversation introuvable'});
+  const {rows}=await pool.query("UPDATE messages SET approved=true WHERE id=$1 AND conversation_id=$2 AND sender_role='assistant' RETURNING *",[req.params.messageId,req.params.id]);
+  if(!rows[0]) return res.status(404).json({error:'Brouillon IA introuvable'}); res.json({message:rows[0]});
+}));
+
 
 // Paiement FedaPay : page de paiement sécurisée (XOF, cartes et opérateurs activés sur le compte marchand).
 app.post('/api/orders/:id/checkout/fedapay',auth,role('customer'),asyncRoute(async(req,res)=>{
