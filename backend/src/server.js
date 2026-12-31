@@ -21,6 +21,7 @@ app.use(cors({ origin(origin, cb) {
   return cb(new Error('Origin not allowed'));
 }}));
 app.use('/api/payments/stripe/webhook', express.raw({ type: 'application/json' }));
+app.use('/api/payments/fedapay/webhook', express.raw({ type: 'application/json' }));
 app.use(express.json({ limit: '1mb' }));
 app.use('/api', rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: true, legacyHeaders: false }));
 
@@ -185,6 +186,65 @@ app.post('/api/vendor/ai/reply',auth,role('vendor'),vendorStore,asyncRoute(async
   const data=await response.json(); const draft=clean(data.choices?.[0]?.message?.content,4000);
   if(!draft) throw Object.assign(new Error('Réponse IA vide'),{status:502});
   res.json({draft,requiresApproval:!settings.auto_send,autoSendConfigured:settings.auto_send});
+}));
+
+// Paiement FedaPay : page de paiement sécurisée (XOF, cartes et opérateurs activés sur le compte marchand).
+app.post('/api/orders/:id/checkout/fedapay',auth,role('customer'),asyncRoute(async(req,res)=>{
+  if(!process.env.FEDAPAY_SECRET_KEY) return res.status(503).json({error:'FedaPay non configuré'});
+  const { FedaPay, Transaction } = require('fedapay');
+  FedaPay.setApiKey(process.env.FEDAPAY_SECRET_KEY);
+  FedaPay.setEnvironment(process.env.FEDAPAY_ENV==='live'?'live':'sandbox');
+  const {rows}=await pool.query('SELECT o.*,u.email FROM orders o JOIN users u ON u.id=o.customer_id WHERE o.id=$1 AND o.customer_id=$2',[req.params.id,req.user.id]);
+  const order=rows[0];
+  if(!order) return res.status(404).json({error:'Commande introuvable'});
+  if(order.payment_status==='paid') return res.status(409).json({error:'Commande déjà payée'});
+  const appUrl=(process.env.APP_PUBLIC_URL||'').replace(/\/$/,'');
+  if(!/^https:\/\//.test(appUrl)) return res.status(503).json({error:'APP_PUBLIC_URL HTTPS non configurée'});
+  const transaction=await Transaction.create({
+    description:'Commande VENDORA '+order.id,
+    amount:Number(order.total_xof),
+    currency:{iso:'XOF'},
+    callback_url:appUrl+'/espace.html?payment=fedapay&order='+encodeURIComponent(order.id),
+    customer:{email:order.email},
+    merchant_reference:order.id,
+    custom_metadata:{order_id:order.id,platform:'VENDORA'}
+  });
+  const paymentToken=await transaction.generateToken();
+  await pool.query("UPDATE orders SET payment_provider='fedapay',provider_reference=$1 WHERE id=$2",[String(transaction.id),order.id]);
+  res.json({checkoutUrl:paymentToken.url,transactionId:String(transaction.id)});
+}));
+
+// Webhook FedaPay : signature officielle + relecture serveur-à-serveur du statut avant confirmation.
+app.post('/api/payments/fedapay/webhook',asyncRoute(async(req,res)=>{
+  if(!process.env.FEDAPAY_WEBHOOK_SECRET || !process.env.FEDAPAY_SECRET_KEY) return res.status(503).send('Webhook not configured');
+  const { FedaPay, Transaction, Webhook } = require('fedapay');
+  FedaPay.setApiKey(process.env.FEDAPAY_SECRET_KEY);
+  FedaPay.setEnvironment(process.env.FEDAPAY_ENV==='live'?'live':'sandbox');
+  let event;
+  try { event=Webhook.constructEvent(req.body,req.headers['x-fedapay-signature'],process.env.FEDAPAY_WEBHOOK_SECRET); }
+  catch { return res.status(400).send('Invalid FedaPay signature'); }
+  if(event.name==='transaction.approved') {
+    const eventObject=event.object||event.data?.object||event.data||{};
+    const orderId=eventObject.merchant_reference||eventObject.custom_metadata?.order_id;
+    if(orderId) {
+      const {rows}=await pool.query("SELECT * FROM orders WHERE id=$1 AND payment_provider='fedapay'",[orderId]);
+      const order=rows[0];
+      if(order) {
+        const verified=await Transaction.retrieveByMerchantReference(order.id);
+        if(String(verified.status).toLowerCase()==='approved' && Number(verified.amount)===Number(order.total_xof)) {
+          const eventId=String(event.id||('fedapay:'+verified.id+':'+event.name));
+          const client=await pool.connect();
+          try {
+            await client.query('BEGIN');
+            const inserted=await client.query('INSERT INTO payment_events(order_id,provider,provider_event_id,event_type,payload) VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider_event_id) DO NOTHING RETURNING id',[order.id,'fedapay',eventId,event.name,JSON.stringify({transactionId:String(verified.id),status:verified.status})]);
+            if(inserted.rowCount) await client.query("UPDATE orders SET payment_status='paid',status='paid' WHERE id=$1 AND payment_status<>'paid'",[order.id]);
+            await client.query('COMMIT');
+          } catch(e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+        }
+      }
+    }
+  }
+  res.json({received:true});
 }));
 
 // Paiement Stripe Checkout. La commande reste non payée tant que le webhook signé n'est pas reçu.
