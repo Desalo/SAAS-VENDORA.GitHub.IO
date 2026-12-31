@@ -1,0 +1,36 @@
+databases:
+  - name: vendora-db
+    plan: free
+    databaseName: vendora
+    user: vendora
+    region: frankfurt
+
+services:
+  - type: web
+    name: vendora-api
+    runtime: node
+    plan: free
+    region: frankfurt
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: vendora-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://desalo.github.io
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: FEDAPAY_SECRET_KEY
+        sync: false
