@@ -233,6 +233,22 @@ app.post('/api/customer/conversations',auth,role('customer'),asyncRoute(async(re
 app.get('/api/customer/conversations',auth,role('customer'),asyncRoute(async(req,res)=>{
   const {rows}=await pool.query('SELECT c.*,s.name AS store_name FROM conversations c JOIN stores s ON s.id=c.store_id WHERE c.customer_id=$1 ORDER BY c.created_at DESC',[req.user.id]); res.json({conversations:rows});
 }));
+app.post('/api/customer/conversations/:id/messages',auth,role('customer'),asyncRoute(async(req,res)=>{
+  const message=clean(req.body.message,2000); if(!message) return res.status(400).json({error:'Message requis'});
+  const {rows}=await pool.query('SELECT * FROM conversations WHERE id=$1 AND customer_id=$2',[req.params.id,req.user.id]);
+  const conversation=rows[0]; if(!conversation) return res.status(404).json({error:'Conversation introuvable'});
+  await pool.query("INSERT INTO messages(conversation_id,sender_role,content,approved) VALUES($1,'customer',$2,true)",[conversation.id,message]);
+  let assistantPending=false;
+  try {
+    const generated=await generateAssistantDraft(conversation.store_id,message,conversation.id);
+    if(generated) {
+      await pool.query("INSERT INTO messages(conversation_id,sender_role,content,approved) VALUES($1,'assistant',$2,$3)",[conversation.id,generated.draft,generated.autoSend]);
+      assistantPending=!generated.autoSend;
+      if(assistantPending) await pool.query("UPDATE conversations SET status='waiting_vendor' WHERE id=$1",[conversation.id]);
+    }
+  } catch(e) { console.error('Assistant conversation error:',e.message); }
+  res.status(201).json({sent:true,assistantPending});
+}));
 app.get('/api/customer/conversations/:id/messages',auth,role('customer'),asyncRoute(async(req,res)=>{
   const owns=await pool.query('SELECT id FROM conversations WHERE id=$1 AND customer_id=$2',[req.params.id,req.user.id]);
   if(!owns.rowCount) return res.status(404).json({error:'Conversation introuvable'});
