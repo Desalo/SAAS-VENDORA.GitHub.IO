@@ -113,3 +113,18 @@ CREATE TABLE IF NOT EXISTS ai_usage_logs (
 CREATE INDEX IF NOT EXISTS ai_usage_store_idx ON ai_usage_logs(store_id, created_at DESC);
 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS stock_released BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Essai vendeur unique de 15 jours et abonnement payant.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_started_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_ends_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_status TEXT NOT NULL DEFAULT 'none';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_plan_id TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_period TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_ends_at TIMESTAMPTZ;
+DO $$ BEGIN
+ ALTER TABLE users ADD CONSTRAINT users_subscription_status_check CHECK (subscription_status IN ('none','trial','active','expired','canceled'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+ ALTER TABLE users ADD CONSTRAINT users_subscription_period_check CHECK (subscription_period IS NULL OR subscription_period IN ('monthly','annual'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE INDEX IF NOT EXISTS users_vendor_trial_idx ON users(role,trial_ends_at);
