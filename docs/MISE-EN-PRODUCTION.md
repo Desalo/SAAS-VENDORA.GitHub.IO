@@ -1,5 +1,10 @@
 # VENDORA — mise en production
 
+## Politique commerciale
+- Abonnements mensuels et annuels en XOF : Gratuit 0; Pro 5 000/mois ou 50 000/an; Business 12 000/mois ou 120 000/an (2 mois offerts).
+- Aucune commission sur les ventes. Les nouvelles commandes enregistrent `commission_xof = 0`.
+- `GET /api/plans` expose les offres. La facturation récurrente, les webhooks d'abonnement et le contrôle automatique des quotas restent à implémenter et valider avant commercialisation.
+
 ## Ce qui est ajouté
 - API Node.js / Express sous `backend/`.
 - PostgreSQL et schéma SQL.
