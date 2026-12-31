@@ -116,6 +116,10 @@ app.get('/api/stores/:slug/products', asyncRoute(async(req,res)=>{
 }));
 
 // Espace vendeur : toutes les requêtes sont scoppées à la boutique liée au JWT.
+app.get('/api/vendor/subscription',auth,role('vendor'),asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query("SELECT trial_started_at,trial_ends_at,subscription_status,subscription_plan_id,subscription_period,subscription_ends_at FROM users WHERE id=$1",[req.user.id]);
+  res.json({subscription:rows[0],trialDays:TRIAL_DAYS,plans:PLANS});
+}));
 app.get('/api/vendor/dashboard',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
   const [p,o,s]=await Promise.all([
     pool.query('SELECT COUNT(*)::int AS products,COALESCE(SUM(stock),0)::int AS stock FROM products WHERE store_id=$1',[req.store.id]),
@@ -164,6 +168,13 @@ app.post('/api/orders',auth,role('customer'),asyncRoute(async(req,res)=>{
   const client=await pool.connect();
   try {
     await client.query('BEGIN');
+    // Empêche toute nouvelle commande si la boutique a dépassé l'essai de 15 jours
+    // et ne possède pas d'abonnement payant actif.
+    const entitlement = await client.query(
+      "SELECT u.id FROM stores st JOIN users u ON u.id=st.owner_id WHERE st.id=$1 AND ((u.subscription_status='trial' AND u.trial_ends_at>NOW()) OR (u.subscription_status='active' AND u.subscription_ends_at>NOW()))",
+      [storeId]
+    );
+    if (!entitlement.rowCount) throw Object.assign(new Error('Cette boutique est temporairement indisponible. Le vendeur doit activer un abonnement.'),{status:409});
     let subtotal=0, verified=[];
     for(const item of items) {
       const qty=Number(item.quantity);
@@ -411,9 +422,9 @@ app.get('/api/admin/overview',auth,role('admin'),asyncRoute(async(req,res)=>{
   const {rows}=await pool.query(`SELECT (SELECT COUNT(*) FROM users WHERE role='vendor')::int AS vendors,(SELECT COUNT(*) FROM users WHERE role='customer')::int AS customers,(SELECT COUNT(*) FROM orders)::int AS orders,(SELECT COALESCE(SUM(total_xof),0) FROM orders WHERE payment_status='paid')::bigint AS revenue_xof`);
   res.json({overview:rows[0]});
 }));
-app.get('/api/admin/users',auth,role('admin'),asyncRoute(async(req,res)=>{const {rows}=await pool.query("SELECT id,email,full_name,role,status,created_at FROM users WHERE role<>'admin' ORDER BY created_at DESC LIMIT 500");res.json({users:rows});}));
+app.get('/api/admin/users',auth,role('admin'),asyncRoute(async(req,res)=>{const {rows}=await pool.query("SELECT id,email,full_name,role,status,trial_started_at,trial_ends_at,subscription_status,subscription_plan_id,subscription_period,subscription_ends_at,created_at FROM users WHERE role<>'admin' ORDER BY created_at DESC LIMIT 500");res.json({users:rows});}));
 app.get('/api/admin/vendors',auth,role('admin'),asyncRoute(async(req,res)=>{
-  const {rows}=await pool.query('SELECT u.id,u.email,u.full_name,u.status,s.name AS store_name,s.slug FROM users u LEFT JOIN stores s ON s.owner_id=u.id WHERE u.role=$1 ORDER BY u.created_at DESC LIMIT 500',['vendor']); res.json({vendors:rows});
+  const {rows}=await pool.query('SELECT u.id,u.email,u.full_name,u.status,u.trial_started_at,u.trial_ends_at,u.subscription_status,u.subscription_plan_id,u.subscription_period,u.subscription_ends_at,s.name AS store_name,s.slug FROM users u LEFT JOIN stores s ON s.owner_id=u.id WHERE u.role=$1 ORDER BY u.created_at DESC LIMIT 500',['vendor']); res.json({vendors:rows});
 }));
 app.patch('/api/admin/users/:id/status',auth,role('admin'),asyncRoute(async(req,res)=>{
   if(!['active','suspended'].includes(req.body.status)) return res.status(400).json({error:'Statut invalide'});
