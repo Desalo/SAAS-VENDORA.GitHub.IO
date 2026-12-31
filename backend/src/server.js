@@ -103,15 +103,15 @@ app.get('/api/me',auth,(req,res)=>res.json({user:req.user}));
 
 // Public catalogue et boutique
 app.get('/api/stores', asyncRoute(async(req,res)=>{
-  const {rows}=await pool.query('SELECT s.id,s.name,s.slug,s.description FROM stores s JOIN users u ON u.id=s.owner_id WHERE (u.subscription_status='trial' AND u.trial_ends_at>NOW()) OR (u.subscription_status='active' AND u.subscription_ends_at>NOW()) ORDER BY s.created_at DESC LIMIT 100');
+  const {rows}=await pool.query("SELECT s.id,s.name,s.slug,s.description FROM stores s JOIN users u ON u.id=s.owner_id WHERE (u.subscription_status='trial' AND u.trial_ends_at>NOW()) OR (u.subscription_status='active' AND u.subscription_ends_at>NOW()) ORDER BY s.created_at DESC LIMIT 100");
   res.json({stores:rows});
 }));
 app.get('/api/stores/:slug', asyncRoute(async(req,res)=>{
-  const {rows}=await pool.query('SELECT s.id,s.name,s.slug,s.description,s.phone,s.shipping_info,s.faq_json FROM stores s JOIN users u ON u.id=s.owner_id WHERE s.slug=$1 AND ((u.subscription_status='trial' AND u.trial_ends_at>NOW()) OR (u.subscription_status='active' AND u.subscription_ends_at>NOW()))',[req.params.slug]);
+  const {rows}=await pool.query("SELECT s.id,s.name,s.slug,s.description,s.phone,s.shipping_info,s.faq_json FROM stores s JOIN users u ON u.id=s.owner_id WHERE s.slug=$1 AND ((u.subscription_status='trial' AND u.trial_ends_at>NOW()) OR (u.subscription_status='active' AND u.subscription_ends_at>NOW()))",[req.params.slug]);
   if(!rows[0]) return res.status(404).json({error:'Boutique introuvable'}); res.json({store:rows[0]});
 }));
 app.get('/api/stores/:slug/products', asyncRoute(async(req,res)=>{
-  const {rows}=await pool.query('SELECT p.id,p.name,p.description,p.sizes,p.price_xof,p.stock,p.image_url,s.name AS store_name,s.slug AS store_slug FROM products p JOIN stores s ON s.id=p.store_id JOIN users u ON u.id=s.owner_id WHERE s.slug=$1 AND p.active=true AND ((u.subscription_status='trial' AND u.trial_ends_at>NOW()) OR (u.subscription_status='active' AND u.subscription_ends_at>NOW())) ORDER BY p.created_at DESC',[req.params.slug]);
+  const {rows}=await pool.query("SELECT p.id,p.name,p.description,p.sizes,p.price_xof,p.stock,p.image_url,s.name AS store_name,s.slug AS store_slug FROM products p JOIN stores s ON s.id=p.store_id JOIN users u ON u.id=s.owner_id WHERE s.slug=$1 AND p.active=true AND ((u.subscription_status='trial' AND u.trial_ends_at>NOW()) OR (u.subscription_status='active' AND u.subscription_ends_at>NOW())) ORDER BY p.created_at DESC",[req.params.slug]);
   res.json({products:rows});
 }));
 
