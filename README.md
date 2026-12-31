@@ -46,6 +46,12 @@ npm run admin:create
 ```
 Aucun mot de passe administrateur par défaut n’est créé.
 
+## Politique commerciale et abonnements
+- Aucun frais de commission n'est prélevé sur les ventes des vendeurs.
+- Abonnements mensuels et annuels, en XOF : Gratuit 0 FCFA; Pro 5 000 FCFA/mois ou 50 000 FCFA/an; Business 12 000 FCFA/mois ou 120 000 FCFA/an.
+- Le tarif annuel correspond à 10 mensualités (2 mois offerts).
+- Le catalogue des offres est exposé par `GET /api/plans`. La facturation récurrente et l'application automatique des limites doivent encore être intégrées et testées avant encaissement.
+
 ## Assistant IA
 Le vendeur configure l’activation, la langue, le ton, les instructions, la livraison et les FAQ. Le modèle reçoit uniquement les informations de la boutique authentifiée. Les brouillons restent à valider par le vendeur. L’envoi automatique est limité au chat intégré VENDORA et nécessite une activation explicite.
 
