@@ -17,7 +17,7 @@ const allowedOrigins = (process.env.CORS_ORIGINS || '').split(',').map(x => x.tr
 app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin(origin, cb) {
-  if ((!origin && process.env.NODE_ENV !== 'production') || allowedOrigins.includes(origin)) return cb(null, true);
+  if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
   return cb(new Error('Origin not allowed'));
 }}));
 app.use('/api/payments/stripe/webhook', express.raw({ type: 'application/json' }));
