@@ -16,8 +16,9 @@
 2. Examiner les ressources proposées avant de les appliquer. Le Blueprint ajoute une base PostgreSQL et un service Web distincts; il ne remplace pas un service existant.
 3. Ajouter les secrets dans l'onglet Environment du service : `OPENAI_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`.
 4. Configurer l'URL de webhook Stripe vers `https://VOTRE-API/api/payments/stripe/webhook`.
-5. Pour les paiements Mobile Money, configurer et tester un compte marchand FedaPay. Le connecteur FedaPay n'est pas encore activé dans cette version : ne pas présenter le paiement Mobile Money comme disponible avant son intégration et ses tests de webhook.
+5. Dans FedaPay, configurer les clés Sandbox puis le secret webhook. URL webhook : `https://VOTRE-API/api/payments/fedapay/webhook`. Le serveur vérifie la signature `X-FEDAPAY-SIGNATURE` avec le SDK officiel, puis relit la transaction via l'API FedaPay avant de confirmer le paiement. Utiliser `FEDAPAY_ENV=sandbox` jusqu'à la validation complète.
 6. Remplacer `CORS_ORIGINS` par les domaines réels du frontend et ajouter le domaine personnalisé s'il existe.
+7. Définir `APP_PUBLIC_URL`, `FEDAPAY_SECRET_KEY`, `FEDAPAY_WEBHOOK_SECRET`, `FEDAPAY_ENV`, `OPENAI_API_KEY`, `STRIPE_SECRET_KEY` et `STRIPE_WEBHOOK_SECRET` dans les variables Render. Les clés secrètes ne doivent jamais être commitées.
 
 ## Initialiser un administrateur
 Aucun compte administrateur avec mot de passe par défaut n'est créé. Après le premier déploiement, créer un utilisateur initial en base via une procédure sécurisée d'administration, puis lui attribuer le rôle `admin`. Ne jamais exposer une route publique de promotion de rôle.
@@ -25,7 +26,7 @@ Aucun compte administrateur avec mot de passe par défaut n'est créé. Après l
 ## Limites avant une ouverture commerciale
 - Les tests actuels sont des tests de contrat statiques; compléter avec tests d'intégration PostgreSQL, tests de bout en bout et audit indépendant.
 - Stripe exige un compte marchand éligible, des clés actives et un webhook signé.
-- FedaPay / Mobile Money doit être implémenté et validé séparément.
+- FedaPay Checkout est codé, mais doit être validé en Sandbox avec le compte marchand et les opérateurs réellement activés.
 - Le frontend publié précédemment est une vitrine statique; ses formulaires et espaces ne sont pas encore reliés à ces endpoints.
 - La génération IA nécessite une clé fournisseur valide et une politique de confidentialité/limitation de coûts.
 - Ajouter emails transactionnels, journal d'audit, sauvegardes, supervision et politique de remboursement avant production.
