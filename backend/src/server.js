@@ -6,6 +6,7 @@ const rateLimit = require('express-rate-limit');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const Stripe = require('stripe');
+const { PLANS } = require('./commercial-policy');
 const { pool, migrate } = require('./db');
 
 const app = express();
@@ -51,6 +52,7 @@ const stripe = () => {
   return new Stripe(process.env.STRIPE_SECRET_KEY);
 };
 
+app.get('/api/plans', (req,res) => res.json({ currency:'XOF', billingPeriods:['monthly','annual'], commissionPercent:0, plans:PLANS }));
 app.get('/healthz', asyncRoute(async(req,res) => {
   await pool.query('SELECT 1');
   res.json({ status:'ok', service:'vendora-api', database:'connected' });
@@ -155,7 +157,8 @@ app.post('/api/orders',auth,role('customer'),asyncRoute(async(req,res)=>{
       if(!q.rows[0] || q.rows[0].stock<qty) throw Object.assign(new Error('Produit indisponible ou stock insuffisant'),{status:409});
       const p=q.rows[0]; subtotal+=Number(p.price_xof)*qty; verified.push({...p,quantity:qty});
     }
-    const commission=Math.round(subtotal*(Math.max(0,Math.min(30,Number(process.env.PLATFORM_COMMISSION_PERCENT||5)))/100));
+    // Politique VENDORA : aucune commission sur les ventes des vendeurs.
+    const commission=0;
     const order=(await client.query('INSERT INTO orders(customer_id,store_id,subtotal_xof,commission_xof,total_xof,customer_name,customer_phone,shipping_address) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',[
       req.user.id,storeId,subtotal,commission,subtotal,clean(req.body.customerName,100),clean(req.body.phone,40),clean(req.body.shippingAddress,500)])).rows[0];
     for(const p of verified) {
