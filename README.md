@@ -36,6 +36,9 @@ window.VENDORA_API_URL = 'https://VOTRE-API.onrender.com';
 ```
 Puis publier le commit sur GitHub Pages.
 
+## Connexion administrateur
+Ouvrir `espace.html`, choisir l'onglet **Administrateur**, puis saisir l'email et le mot de passe du compte admin. Cet onglet refuse les comptes client et vendeur. Le tableau de bord admin présente les indicateurs, les vendeurs et la gestion des comptes (suspension/réactivation).
+
 ## Créer le premier administrateur
 Définir temporairement `ADMIN_EMAIL`, `ADMIN_PASSWORD` (14 caractères minimum) et `ADMIN_NAME` dans l’environnement backend, puis exécuter une seule fois :
 ```bash
