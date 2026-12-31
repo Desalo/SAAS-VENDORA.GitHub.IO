@@ -10,7 +10,9 @@
     "test": "node --test",
     "db:migrate": "node src/migrate.js"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
@@ -20,7 +22,8 @@
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "pg": "^8.13.1",
-    "stripe": "^17.5.0"
+    "stripe": "^17.5.0",
+    "fedapay": "^2.0.0"
   },
   "devDependencies": {}
 }
