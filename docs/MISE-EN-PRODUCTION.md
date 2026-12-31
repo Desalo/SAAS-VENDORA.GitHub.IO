@@ -1,9 +1,13 @@
 # VENDORA — mise en production
 
 ## Politique commerciale
-- Abonnements mensuels et annuels en XOF : Gratuit 0; Pro 5 000/mois ou 50 000/an; Business 12 000/mois ou 120 000/an (2 mois offerts).
-- Aucune commission sur les ventes. Les nouvelles commandes enregistrent `commission_xof = 0`.
-- `GET /api/plans` expose les offres. La facturation récurrente, les webhooks d'abonnement et le contrôle automatique des quotas restent à implémenter et valider avant commercialisation.
+- Aucun forfait gratuit permanent. Un seul essai vendeur de 15 jours commence à la création du compte vendeur et de sa boutique.
+- Après 15 jours, les routes API vendeur répondent automatiquement HTTP 402 si aucun abonnement payant actif n'est enregistré. La boutique et ses produits sont masqués du catalogue public.
+- Acheteurs : compte gratuit. Vendeurs : abonnements Pro et Business uniquement, mensuels ou annuels en XOF.
+- Pro : 5 000 FCFA/mois ou 50 000 FCFA/an. Business : 12 000 FCFA/mois ou 120 000 FCFA/an (2 mois offerts).
+- Commission sur les ventes : 0 %.
+- `GET /api/plans` expose `freePlan:false`, `trialDays:15` et les deux offres payantes.
+- La facturation récurrente, les webhooks d'abonnement et l'activation/renouvellement automatiques après paiement doivent être intégrés et testés avant commercialisation.
 
 ## Ce qui est ajouté
 - API Node.js / Express sous `backend/`.
