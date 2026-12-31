@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS stores (
   slug TEXT NOT NULL UNIQUE,
   description TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
+  shipping_info TEXT NOT NULL DEFAULT '',
+  faq_json JSONB NOT NULL DEFAULT '[]'::jsonb,
   currency TEXT NOT NULL DEFAULT 'XOF',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -22,6 +24,7 @@ CREATE TABLE IF NOT EXISTS products (
   store_id UUID NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
+  sizes TEXT NOT NULL DEFAULT '',
   price_xof BIGINT NOT NULL CHECK (price_xof >= 0),
   stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
   image_url TEXT,
@@ -93,3 +96,17 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS messages_conversation_idx ON messages(conversation_id, created_at);
+
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS shipping_info TEXT NOT NULL DEFAULT '';
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS faq_json JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS sizes TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS ai_usage_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  store_id UUID NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  conversation_id UUID REFERENCES conversations(id) ON DELETE SET NULL,
+  model TEXT NOT NULL,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ai_usage_store_idx ON ai_usage_logs(store_id, created_at DESC);
