@@ -17,7 +17,7 @@ const allowedOrigins = (process.env.CORS_ORIGINS || '').split(',').map(x => x.tr
 app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin(origin, cb) {
-  if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) return cb(null, true);
+  if ((!origin && process.env.NODE_ENV !== 'production') || allowedOrigins.includes(origin)) return cb(null, true);
   return cb(new Error('Origin not allowed'));
 }}));
 app.use('/api/payments/stripe/webhook', express.raw({ type: 'application/json' }));
@@ -139,7 +139,8 @@ app.patch('/api/vendor/orders/:id/status',auth,role('vendor'),vendorStore,asyncR
 // Espace client : création de commande avec relecture des prix/stock en base et décrément atomique.
 app.post('/api/orders',auth,role('customer'),asyncRoute(async(req,res)=>{
   const storeId=clean(req.body.storeId,60), items=Array.isArray(req.body.items)?req.body.items.slice(0,30):[];
-  if(!storeId || !items.length) return res.status(400).json({error:'Boutique et articles requis'});
+  if(!storeId || !items.length || !clean(req.body.customerName,100) || !clean(req.body.phone,40) || !clean(req.body.shippingAddress,500)) return res.status(400).json({error:'Boutique, articles, nom, téléphone et adresse requis'});
+  if(new Set(items.map(x=>String(x.productId))).size!==items.length) return res.status(400).json({error:'Ne dupliquez pas un produit dans le panier'});
   const client=await pool.connect();
   try {
     await client.query('BEGIN');
@@ -295,7 +296,7 @@ app.post('/api/payments/fedapay/webhook',asyncRoute(async(req,res)=>{
   let event;
   try { event=Webhook.constructEvent(req.body,req.headers['x-fedapay-signature'],process.env.FEDAPAY_WEBHOOK_SECRET); }
   catch { return res.status(400).send('Invalid FedaPay signature'); }
-  if(event.name==='transaction.approved') {
+  if(['transaction.approved','transaction.declined','transaction.canceled'].includes(event.name)) {
     const eventObject=event.object||event.data?.object||event.data||{};
     const orderId=eventObject.merchant_reference||eventObject.custom_metadata?.order_id;
     if(orderId) {
@@ -303,13 +304,20 @@ app.post('/api/payments/fedapay/webhook',asyncRoute(async(req,res)=>{
       const order=rows[0];
       if(order) {
         const verified=await Transaction.retrieveByMerchantReference(order.id);
-        if(String(verified.status).toLowerCase()==='approved' && Number(verified.amount)===Number(order.total_xof)) {
+        const status=String(verified.status||'').toLowerCase();
+        const approved=status==='approved' && Number(verified.amount)===Number(order.total_xof);
+        const failed=['declined','canceled','cancelled','expired'].includes(status);
+        if(approved||failed) {
           const eventId=String(event.id||('fedapay:'+verified.id+':'+event.name));
           const client=await pool.connect();
           try {
             await client.query('BEGIN');
-            const inserted=await client.query('INSERT INTO payment_events(order_id,provider,provider_event_id,event_type,payload) VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider_event_id) DO NOTHING RETURNING id',[order.id,'fedapay',eventId,event.name,JSON.stringify({transactionId:String(verified.id),status:verified.status})]);
-            if(inserted.rowCount) await client.query("UPDATE orders SET payment_status='paid',status='paid' WHERE id=$1 AND payment_status<>'paid'",[order.id]);
+            const inserted=await client.query('INSERT INTO payment_events(order_id,provider,provider_event_id,event_type,payload) VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider_event_id) DO NOTHING RETURNING id',[order.id,'fedapay',eventId,event.name,JSON.stringify({transactionId:String(verified.id),status})]);
+            if(inserted.rowCount && approved) await client.query("UPDATE orders SET payment_status='paid',status='paid' WHERE id=$1 AND payment_status<>'paid'",[order.id]);
+            if(inserted.rowCount && failed) {
+              const released=await client.query("UPDATE orders SET payment_status='failed',status='payment_failed',stock_released=true WHERE id=$1 AND payment_status<>'paid' AND stock_released=false RETURNING id",[order.id]);
+              if(released.rowCount) await client.query('UPDATE products p SET stock=p.stock+oi.quantity FROM order_items oi WHERE oi.order_id=$1 AND oi.product_id=p.id',[order.id]);
+            }
             await client.query('COMMIT');
           } catch(e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
         }
@@ -327,7 +335,7 @@ app.post('/api/orders/:id/checkout/stripe',auth,role('customer'),asyncRoute(asyn
   const checkout=await stripe().checkout.sessions.create({
     mode:'payment',currency:'eur',
     line_items:[{price_data:{currency:'eur',unit_amount:Math.max(50,Math.round(Number(order.total_xof)/655.957*100)),product_data:{name:'Commande VENDORA '+order.id}},quantity:1}],
-    metadata:{orderId:order.id},success_url:clean(req.body.successUrl,500),cancel_url:clean(req.body.cancelUrl,500)
+    metadata:{orderId:order.id},success_url:(process.env.APP_PUBLIC_URL||'https://desalo.github.io/SAAS-VENDORA.GitHub.IO')+'/espace.html?payment=stripe&order='+encodeURIComponent(order.id),cancel_url:(process.env.APP_PUBLIC_URL||'https://desalo.github.io/SAAS-VENDORA.GitHub.IO')+'/boutiques.html?payment=cancelled'
   });
   await pool.query("UPDATE orders SET payment_provider='stripe',provider_reference=$1 WHERE id=$2",[checkout.id,order.id]);
   res.json({checkoutUrl:checkout.url});
