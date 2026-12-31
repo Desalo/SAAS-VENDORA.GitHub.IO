@@ -88,8 +88,12 @@ app.get('/api/stores', asyncRoute(async(req,res)=>{
   const {rows}=await pool.query('SELECT id,name,slug,description FROM stores ORDER BY created_at DESC LIMIT 100');
   res.json({stores:rows});
 }));
+app.get('/api/stores/:slug', asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query('SELECT id,name,slug,description,phone,shipping_info,faq_json FROM stores WHERE slug=$1',[req.params.slug]);
+  if(!rows[0]) return res.status(404).json({error:'Boutique introuvable'}); res.json({store:rows[0]});
+}));
 app.get('/api/stores/:slug/products', asyncRoute(async(req,res)=>{
-  const {rows}=await pool.query('SELECT p.id,p.name,p.description,p.price_xof,p.stock,p.image_url,s.name AS store_name,s.slug AS store_slug FROM products p JOIN stores s ON s.id=p.store_id WHERE s.slug=$1 AND p.active=true ORDER BY p.created_at DESC',[req.params.slug]);
+  const {rows}=await pool.query('SELECT p.id,p.name,p.description,p.sizes,p.price_xof,p.stock,p.image_url,s.name AS store_name,s.slug AS store_slug FROM products p JOIN stores s ON s.id=p.store_id WHERE s.slug=$1 AND p.active=true ORDER BY p.created_at DESC',[req.params.slug]);
   res.json({products:rows});
 }));
 
