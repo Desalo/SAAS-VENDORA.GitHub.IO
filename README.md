@@ -1,42 +1,55 @@
 # VENDORA
 ### Votre commerce. Votre univers. Votre réussite.
 
-VENDORA est un projet de plateforme e-commerce multi-vendeurs. L'objectif est de permettre aux commerçants de présenter leurs produits, gérer leurs boutiques et leurs commandes, et d'améliorer leur relation client grâce à un assistant IA vendeur.
+VENDORA est une plateforme e-commerce multi-vendeurs : boutiques indépendantes, catalogue public, espace client, espace vendeur, administration et assistant IA vendeur.
 
-## Contenu de ce dépôt
-- Interface web responsive (accueil, catalogue, présentation vendeur).
-- Documentation du projet et consignes de déploiement.
-- Contrat d'intégration prévu pour le backend et l'assistant IA.
+## Accès
+- **Site public** : [Accueil](https://desalo.github.io/SAAS-VENDORA.GitHub.IO/)
+- **Marché** : [Boutiques et commandes](https://desalo.github.io/SAAS-VENDORA.GitHub.IO/boutiques.html)
+- **Espace sécurisé** : [Connexion client / vendeur / administrateur](https://desalo.github.io/SAAS-VENDORA.GitHub.IO/espace.html)
+- **API** : service Node.js à déployer séparément sur Render.
 
-## Architecture cible
-- Frontend : site web statique publié avec GitHub Pages.
-- Backend : API Node.js/Express à héberger séparément (Render ou autre hébergeur).
-- Base de données : PostgreSQL en production ou SQLite pour un environnement local adapté.
-- Assistant IA vendeur : service serveur connecté à un fournisseur de modèle via variable d'environnement. Ne jamais exposer une clé IA dans le navigateur.
-
-## Publication GitHub Pages
-1. Ouvrir Settings → Pages.
-2. Dans Build and deployment, choisir Deploy from a branch.
-3. Choisir la branche main et le dossier / (root).
-4. Enregistrer. Adresse attendue : https://desalo.github.io/SAAS-VENDORA.GitHub.IO/
+## Architecture
+- Frontend : HTML/CSS/JavaScript statique, compatible GitHub Pages.
+- Backend : Node.js 20+, Express.
+- Base de données : PostgreSQL.
+- Authentification : JWT, mots de passe hachés avec bcrypt, rôles client/vendeur/admin.
+- Assistant IA : API compatible OpenAI, base de connaissance boutique (produits, tailles, prix, stocks, livraison et FAQ), chat interne et validation vendeur.
+- Paiements : Stripe Checkout et FedaPay Checkout (XOF, selon les moyens activés sur le compte marchand), webhooks signés.
+- Déploiement : Blueprint Render dans `render.yaml`.
 
 ## Développement local
-Le frontend est statique : ouvrir index.html dans un navigateur ou lancer :
-    python -m http.server 8080
-Puis ouvrir http://localhost:8080.
+```bash
+cd backend
+npm install
+cp .env.example .env
+# Renseigner DATABASE_URL et JWT_SECRET
+npm run db:migrate
+npm start
+```
+API health check : `GET /healthz`.
 
-## Sécurité et limites
-Cette publication frontend n'active pas à elle seule les comptes, les commandes, les paiements ni les réponses IA réelles. Ces opérations doivent passer par un backend sécurisé. Les secrets, mots de passe, clés FedaPay/Stripe et clés IA doivent rester dans les variables d'environnement du serveur.
+## Configurer le frontend
+Après déploiement de l’API, modifier `app-config.js` :
+```js
+window.VENDORA_API_URL = 'https://VOTRE-API.onrender.com';
+```
+Puis publier le commit sur GitHub Pages.
 
-## Assistant IA vendeur — comportement attendu
-- Activation/désactivation par boutique.
-- Ton, langue, plages horaires et consignes configurables.
-- Base de connaissances alimentée par les produits, prix, tailles, stocks, livraison et FAQ du vendeur.
-- Mode suggestion avec validation humaine par défaut.
-- Envoi automatique uniquement après activation explicite, dans les horaires et limites configurés.
-- Transfert vers le vendeur si la réponse est incertaine.
-- Historique et journal de consommation.
-- Isolation stricte des données par identifiant vendeur côté serveur.
+## Créer le premier administrateur
+Définir temporairement `ADMIN_EMAIL`, `ADMIN_PASSWORD` (14 caractères minimum) et `ADMIN_NAME` dans l’environnement backend, puis exécuter une seule fois :
+```bash
+npm run admin:create
+```
+Aucun mot de passe administrateur par défaut n’est créé.
 
-## Statut
-Dépôt initial de l'interface et de la documentation. Les intégrations backend et IA doivent être configurées et testées avant toute mise en production.
+## Assistant IA
+Le vendeur configure l’activation, la langue, le ton, les instructions, la livraison et les FAQ. Le modèle reçoit uniquement les informations de la boutique authentifiée. Les brouillons restent à valider par le vendeur. L’envoi automatique est limité au chat intégré VENDORA et nécessite une activation explicite.
+
+## Paiements
+- Stripe : Checkout + webhook signé.
+- FedaPay : Checkout XOF + webhook signé; le statut est relu côté serveur avant de marquer une commande payée.
+- Les clés doivent être enregistrées dans Render Environment, jamais dans Git.
+
+## Déploiement et état
+Consulter [la procédure de mise en production](docs/MISE-EN-PRODUCTION.md). La création des ressources Render, la configuration des clés marchands, les tests Sandbox et l'activation de GitHub Pages restent des opérations à effectuer et à vérifier dans les comptes correspondants. Ne pas accepter de paiements réels avant validation des webhooks, des stocks, des remboursements et des tests d'intégration.
