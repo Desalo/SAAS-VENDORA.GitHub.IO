@@ -6,7 +6,7 @@ const rateLimit = require('express-rate-limit');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const Stripe = require('stripe');
-const { PLANS } = require('./commercial-policy');
+const { PLANS, TRIAL_DAYS } = require('./commercial-policy');
 const { pool, migrate } = require('./db');
 
 const app = express();
@@ -36,12 +36,26 @@ async function auth(req,res,next) {
   try {
     const raw = (req.headers.authorization || '').replace(/^Bearer\s+/i,'');
     const payload = jwt.verify(raw, JWT_SECRET, { issuer:'vendora' });
-    const { rows } = await pool.query('SELECT id,email,full_name,role,status FROM users WHERE id=$1',[payload.sub]);
+    const { rows } = await pool.query('SELECT id,email,full_name,role,status,trial_started_at,trial_ends_at,subscription_status,subscription_plan_id,subscription_period,subscription_ends_at FROM users WHERE id=$1',[payload.sub]);
     if (!rows[0] || rows[0].status !== 'active') return res.status(401).json({error:'Session invalide ou compte suspendu'});
     req.user = rows[0]; next();
   } catch { return res.status(401).json({error:'Authentification requise'}); }
 }
 const role = (...roles) => (req,res,next) => roles.includes(req.user.role) ? next() : res.status(403).json({error:'Accès refusé'});
+const vendorEntitlement = asyncRoute(async(req,res,next) => {
+ const r=await pool.query("SELECT trial_ends_at,subscription_status,subscription_ends_at FROM users WHERE id=$1 AND role='vendor'",[req.user.id]);
+ const u=r.rows[0], now=Date.now();
+ const trial=u && u.subscription_status==='trial' && u.trial_ends_at && new Date(u.trial_ends_at).getTime()>now;
+ const paid=u && u.subscription_status==='active' && u.subscription_ends_at && new Date(u.subscription_ends_at).getTime()>now;
+ if(!trial && !paid) {
+  if(u && u.subscription_status==='trial') await pool.query("UPDATE users SET subscription_status='expired' WHERE id=$1 AND subscription_status='trial' AND trial_ends_at<=NOW()",[req.user.id]);
+  return res.status(402).json({error:'Essai gratuit de 15 jours terminé. Choisissez un abonnement Pro ou Business.',code:'SUBSCRIPTION_REQUIRED'});
+ }
+ req.vendorEntitlement={mode:paid?'subscription':'trial',trialEndsAt:u.trial_ends_at,planId:u.subscription_plan_id};
+ next();
+});
+app.use('/api/vendor',auth,role('vendor'),vendorEntitlement);
+
 const vendorStore = asyncRoute(async(req,res,next) => {
   const { rows } = await pool.query('SELECT * FROM stores WHERE owner_id=$1',[req.user.id]);
   if (!rows[0]) return res.status(404).json({error:'Boutique vendeur introuvable'});
@@ -52,7 +66,7 @@ const stripe = () => {
   return new Stripe(process.env.STRIPE_SECRET_KEY);
 };
 
-app.get('/api/plans', (req,res) => res.json({ currency:'XOF', billingPeriods:['monthly','annual'], commissionPercent:0, plans:PLANS }));
+app.get('/api/plans', (req,res) => res.json({currency:'XOF',billingPeriods:['monthly','annual'],trialDays:TRIAL_DAYS,freePlan:false,commissionPercent:0,plans:PLANS}));
 app.get('/healthz', asyncRoute(async(req,res) => {
   await pool.query('SELECT 1');
   res.json({ status:'ok', service:'vendora-api', database:'connected' });
@@ -71,6 +85,7 @@ app.post('/api/auth/register', asyncRoute(async(req,res) => {
       await client.query('UPDATE users SET role=$1 WHERE id=$2',['vendor',user.id]); user.role='vendor';
       const store=await client.query('INSERT INTO stores(owner_id,name,slug) VALUES($1,$2,$3) RETURNING id,name,slug',[user.id,storeName,slug]);
       await client.query('INSERT INTO ai_settings(store_id) VALUES($1)',[store.rows[0].id]);
+      await client.query("UPDATE users SET trial_started_at=NOW(),trial_ends_at=NOW()+($1 * INTERVAL '1 day'),subscription_status='trial' WHERE id=$2",[TRIAL_DAYS,user.id]);
     }
     await client.query('COMMIT');
     res.status(201).json({token:tokenFor(user),user});
@@ -88,15 +103,15 @@ app.get('/api/me',auth,(req,res)=>res.json({user:req.user}));
 
 // Public catalogue et boutique
 app.get('/api/stores', asyncRoute(async(req,res)=>{
-  const {rows}=await pool.query('SELECT id,name,slug,description FROM stores ORDER BY created_at DESC LIMIT 100');
+  const {rows}=await pool.query('SELECT s.id,s.name,s.slug,s.description FROM stores s JOIN users u ON u.id=s.owner_id WHERE (u.subscription_status='trial' AND u.trial_ends_at>NOW()) OR (u.subscription_status='active' AND u.subscription_ends_at>NOW()) ORDER BY s.created_at DESC LIMIT 100');
   res.json({stores:rows});
 }));
 app.get('/api/stores/:slug', asyncRoute(async(req,res)=>{
-  const {rows}=await pool.query('SELECT id,name,slug,description,phone,shipping_info,faq_json FROM stores WHERE slug=$1',[req.params.slug]);
+  const {rows}=await pool.query('SELECT s.id,s.name,s.slug,s.description,s.phone,s.shipping_info,s.faq_json FROM stores s JOIN users u ON u.id=s.owner_id WHERE s.slug=$1 AND ((u.subscription_status='trial' AND u.trial_ends_at>NOW()) OR (u.subscription_status='active' AND u.subscription_ends_at>NOW()))',[req.params.slug]);
   if(!rows[0]) return res.status(404).json({error:'Boutique introuvable'}); res.json({store:rows[0]});
 }));
 app.get('/api/stores/:slug/products', asyncRoute(async(req,res)=>{
-  const {rows}=await pool.query('SELECT p.id,p.name,p.description,p.sizes,p.price_xof,p.stock,p.image_url,s.name AS store_name,s.slug AS store_slug FROM products p JOIN stores s ON s.id=p.store_id WHERE s.slug=$1 AND p.active=true ORDER BY p.created_at DESC',[req.params.slug]);
+  const {rows}=await pool.query('SELECT p.id,p.name,p.description,p.sizes,p.price_xof,p.stock,p.image_url,s.name AS store_name,s.slug AS store_slug FROM products p JOIN stores s ON s.id=p.store_id JOIN users u ON u.id=s.owner_id WHERE s.slug=$1 AND p.active=true AND ((u.subscription_status='trial' AND u.trial_ends_at>NOW()) OR (u.subscription_status='active' AND u.subscription_ends_at>NOW())) ORDER BY p.created_at DESC',[req.params.slug]);
   res.json({products:rows});
 }));
 
