@@ -17,3 +17,16 @@ test('payment status is only finalized by signed Stripe webhook', () => {
   assert.match(source, /constructEvent/);
   assert.match(source, /checkout\.session\.completed/);
 });
+
+test('AI requests are rate-limited and seller knowledge is scoped to the store', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname,'../src/server.js'),'utf8');
+  assert.match(source, /aiLimiter = rateLimit/);
+  assert.match(source, /WHERE store_id=\$1/);
+  assert.doesNotMatch(source, /req\.body\.vendorId/);
+});
+test('FedaPay webhook signature is checked and transaction status is re-fetched', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname,'../src/server.js'),'utf8');
+  assert.match(source, /Webhook\.constructEvent/);
+  assert.match(source, /Transaction\.retrieve\(/);
+  assert.match(source, /verified\.status/);
+});
