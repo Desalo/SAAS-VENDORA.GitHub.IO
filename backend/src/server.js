@@ -319,9 +319,10 @@ app.post('/api/payments/fedapay/webhook',asyncRoute(async(req,res)=>{
       const {rows}=await pool.query("SELECT * FROM orders WHERE id=$1 AND payment_provider='fedapay'",[orderId]);
       const order=rows[0];
       if(order) {
-        const verified=await Transaction.retrieveByMerchantReference(order.id);
+        const transactionId=eventObject.id||eventObject.transaction_id;
+        const verified=transactionId?await Transaction.retrieve(transactionId):await Transaction.retrieveByMerchantReference(order.id);
         const status=String(verified.status||'').toLowerCase();
-        const approved=status==='approved' && Number(verified.amount)===Number(order.total_xof);
+        const approved=status==='approved' && String(verified.merchant_reference||order.id)===order.id && Number(verified.amount)===Number(order.total_xof);
         const failed=['declined','canceled','cancelled','expired'].includes(status);
         if(approved||failed) {
           const eventId=String(event.id||('fedapay:'+verified.id+':'+event.name));
@@ -361,16 +362,20 @@ app.post('/api/payments/stripe/webhook',asyncRoute(async(req,res)=>{
   let event;
   try { event=stripe().webhooks.constructEvent(req.body,req.headers['stripe-signature'],process.env.STRIPE_WEBHOOK_SECRET); }
   catch { return res.status(400).send('Invalid signature'); }
-  if(event.type==='checkout.session.completed') {
+  if(['checkout.session.completed','checkout.session.expired','checkout.session.async_payment_failed'].includes(event.type)) {
     const session=event.data.object, orderId=session.metadata?.orderId;
     if(orderId) {
       const client=await pool.connect();
       try {
         await client.query('BEGIN');
-        const exists=await client.query('SELECT id FROM payment_events WHERE provider_event_id=$1',[event.id]);
-        if(!exists.rowCount) {
-          await client.query("UPDATE orders SET payment_status='paid',status='paid' WHERE id=$1 AND provider_reference=$2",[orderId,session.id]);
-          await client.query('INSERT INTO payment_events(order_id,provider,provider_event_id,event_type,payload) VALUES($1,$2,$3,$4,$5)',[orderId,'stripe',event.id,event.type,JSON.stringify({sessionId:session.id})]);
+        const order=(await client.query('SELECT * FROM orders WHERE id=$1 AND payment_provider=$2 AND provider_reference=$3 FOR UPDATE',[orderId,'stripe',session.id])).rows[0];
+        if(order) {
+          const inserted=await client.query('INSERT INTO payment_events(order_id,provider,provider_event_id,event_type,payload) VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider_event_id) DO NOTHING RETURNING id',[orderId,'stripe',event.id,event.type,JSON.stringify({sessionId:session.id})]);
+          if(inserted.rowCount && event.type==='checkout.session.completed') await client.query("UPDATE orders SET payment_status='paid',status='paid' WHERE id=$1 AND payment_status<>'paid'",[orderId]);
+          if(inserted.rowCount && event.type!=='checkout.session.completed' && order.payment_status!=='paid' && !order.stock_released) {
+            await client.query("UPDATE orders SET payment_status='failed',status='payment_failed',stock_released=true WHERE id=$1",[orderId]);
+            await client.query('UPDATE products p SET stock=p.stock+oi.quantity FROM order_items oi WHERE oi.order_id=$1 AND oi.product_id=p.id',[orderId]);
+          }
         }
         await client.query('COMMIT');
       } catch(e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
