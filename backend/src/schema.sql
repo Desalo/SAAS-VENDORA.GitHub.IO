@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS orders (
   store_id UUID NOT NULL REFERENCES stores(id),
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','processing','shipped','completed','cancelled','payment_failed')),
   payment_status TEXT NOT NULL DEFAULT 'pending' CHECK (payment_status IN ('pending','paid','failed','refunded','manual_review')),
+  stock_released BOOLEAN NOT NULL DEFAULT FALSE,
   payment_provider TEXT NOT NULL DEFAULT 'manual',
   currency TEXT NOT NULL DEFAULT 'XOF',
   subtotal_xof BIGINT NOT NULL CHECK (subtotal_xof >= 0),
@@ -110,3 +111,5 @@ CREATE TABLE IF NOT EXISTS ai_usage_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS ai_usage_store_idx ON ai_usage_logs(store_id, created_at DESC);
+
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS stock_released BOOLEAN NOT NULL DEFAULT FALSE;
