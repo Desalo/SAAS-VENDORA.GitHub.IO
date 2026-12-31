@@ -36,3 +36,8 @@ test('FedaPay SDK integration uses the documented transaction lookup method', ()
   assert.match(source, /Transaction\.retrieve\(transactionId\)/);
   assert.doesNotMatch(source, /retrieveByMerchantReference/);
 });
+
+test('CORS allows health checks without Origin and restricts browser origins', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname,'../src/server.js'),'utf8');
+  assert.match(source, /if \(!origin \|\| allowedOrigins\.includes\(origin\)\)/);
+});
