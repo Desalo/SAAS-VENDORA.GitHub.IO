@@ -317,15 +317,16 @@ app.post('/api/payments/fedapay/webhook',asyncRoute(async(req,res)=>{
   catch { return res.status(400).send('Invalid FedaPay signature'); }
   if(['transaction.approved','transaction.declined','transaction.canceled'].includes(event.name)) {
     const eventObject=event.object||event.data?.object||event.data||{};
-    const orderId=eventObject.merchant_reference||eventObject.custom_metadata?.order_id;
+    const transactionId=eventObject.id||eventObject.transaction_id;
+    if(!transactionId) return res.status(400).send('Missing transaction ID');
+    const verified=await Transaction.retrieve(transactionId);
+    const orderId=verified.merchant_reference||verified.custom_metadata?.order_id;
     if(orderId) {
       const {rows}=await pool.query("SELECT * FROM orders WHERE id=$1 AND payment_provider='fedapay'",[orderId]);
       const order=rows[0];
       if(order) {
-        const transactionId=eventObject.id||eventObject.transaction_id;
-        const verified=transactionId?await Transaction.retrieve(transactionId):await Transaction.retrieveByMerchantReference(order.id);
         const status=String(verified.status||'').toLowerCase();
-        const approved=status==='approved' && String(verified.merchant_reference||order.id)===order.id && Number(verified.amount)===Number(order.total_xof);
+        const approved=status==='approved' && String(verified.merchant_reference||'')===order.id && Number(verified.amount)===Number(order.total_xof);
         const failed=['declined','canceled','cancelled','expired'].includes(status);
         if(approved||failed) {
           const eventId=String(event.id||('fedapay:'+verified.id+':'+event.name));
