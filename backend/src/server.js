@@ -393,6 +393,7 @@ app.get('/api/admin/overview',auth,role('admin'),asyncRoute(async(req,res)=>{
   const {rows}=await pool.query(`SELECT (SELECT COUNT(*) FROM users WHERE role='vendor')::int AS vendors,(SELECT COUNT(*) FROM users WHERE role='customer')::int AS customers,(SELECT COUNT(*) FROM orders)::int AS orders,(SELECT COALESCE(SUM(total_xof),0) FROM orders WHERE payment_status='paid')::bigint AS revenue_xof`);
   res.json({overview:rows[0]});
 }));
+app.get('/api/admin/users',auth,role('admin'),asyncRoute(async(req,res)=>{const {rows}=await pool.query("SELECT id,email,full_name,role,status,created_at FROM users WHERE role<>'admin' ORDER BY created_at DESC LIMIT 500");res.json({users:rows});}));
 app.get('/api/admin/vendors',auth,role('admin'),asyncRoute(async(req,res)=>{
   const {rows}=await pool.query('SELECT u.id,u.email,u.full_name,u.status,s.name AS store_name,s.slug FROM users u LEFT JOIN stores s ON s.owner_id=u.id WHERE u.role=$1 ORDER BY u.created_at DESC LIMIT 500',['vendor']); res.json({vendors:rows});
 }));
