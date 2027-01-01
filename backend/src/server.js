@@ -132,6 +132,11 @@ app.get('/api/vendor/products',auth,role('vendor'),vendorStore,asyncRoute(async(
   const {rows}=await pool.query('SELECT * FROM products WHERE store_id=$1 ORDER BY created_at DESC',[req.store.id]); res.json({products:rows});
 }));
 app.post('/api/vendor/products',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
+  const activePlan=PLANS.find(p=>p.id===req.vendorEntitlement?.planId);
+  if(activePlan?.productLimit!==null && activePlan?.productLimit!==undefined){
+    const count=await pool.query('SELECT COUNT(*)::int AS total FROM products WHERE store_id=$1',[req.store.id]);
+    if(count.rows[0].total>=activePlan.productLimit) return res.status(403).json({error:`La formule ${activePlan.name} est limitée à ${activePlan.productLimit} produits. Passez à Business pour publier sans limite.`,code:'PRODUCT_LIMIT_REACHED',limit:activePlan.productLimit});
+  }
   const name=clean(req.body.name,120), price=Number(req.body.priceXof), stock=Number(req.body.stock);
   if(!name || !Number.isSafeInteger(price) || price<0 || !Number.isInteger(stock) || stock<0) return res.status(400).json({error:'Nom, prix XOF et stock invalides'});
   const {rows}=await pool.query('INSERT INTO products(store_id,name,description,sizes,price_xof,stock,image_url) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[req.store.id,name,clean(req.body.description,2000),clean(req.body.sizes,200),price,stock,clean(req.body.imageUrl,1000)||null]);
