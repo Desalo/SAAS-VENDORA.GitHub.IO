@@ -5,8 +5,10 @@
  let stores=[],activeStore=null,cart=[];
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const money=n=>Number(n||0).toLocaleString('fr-FR')+' FCFA';
- let activePixelId='';
+ let activePixelId='',pendingPixelId='';
+ let pixelConsent=localStorage.getItem('vendora_meta_consent')||'';
  const initializedPixels=new Set();
+ const consentBanner=document.getElementById('meta-consent');
  function trackMeta(event,params={}) {
    const id=activePixelId;
    if(!id || typeof window.fbq!=='function') return;
@@ -21,6 +23,10 @@
    }
    if(!initializedPixels.has(id)){window.fbq('init',id);initializedPixels.add(id);}
    trackMeta('PageView');
+ }
+ if(consentBanner){
+   document.getElementById('meta-consent-accept').addEventListener('click',()=>{pixelConsent='accepted';localStorage.setItem('vendora_meta_consent','accepted');consentBanner.hidden=true;if(pendingPixelId)setupMetaPixel(pendingPixelId);});
+   document.getElementById('meta-consent-reject').addEventListener('click',()=>{pixelConsent='rejected';activePixelId='';localStorage.setItem('vendora_meta_consent','rejected');consentBanner.hidden=true;});
  }
 
  async function api(path,options={}){if(!API)throw new Error('API VENDORA non configurée.');const r=await fetch(API+path,{...options,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Erreur API');return d;}
