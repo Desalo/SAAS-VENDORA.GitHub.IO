@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'backend/**'
+      - 'espace.js'
+      - 'boutiques.js'
       - '.github/workflows/backend.yml'
   pull_request:
     paths:
