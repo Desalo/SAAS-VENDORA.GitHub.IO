@@ -11,11 +11,31 @@
     if(!response.ok) throw new Error(data.error||'Erreur API');
     return data;
   }
+  async function trackConfirmedPurchase(){
+    const params=new URLSearchParams(location.search),orderId=params.get('order'),provider=params.get('payment');
+    if(!orderId||!['fedapay','stripe'].includes(provider)||!user||user.role!=='customer')return;
+    const key='vendora_purchase_'+orderId;if(localStorage.getItem(key))return;
+    try{
+      let result;
+      for(let attempt=0;attempt<5;attempt++){
+        result=await api('/api/customer/orders/'+encodeURIComponent(orderId)+'/pixel-confirmation');
+        if(result.paid)break;
+        await new Promise(resolve=>setTimeout(resolve,1200));
+      }
+      if(!result?.paid||!/^\d{5,20}$/.test(String(result.pixelId||'')))return;
+      if(!window.fbq){
+        (function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=true;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=true;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s);})(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
+      }
+      window.fbq('init',String(result.pixelId));
+      window.fbq('track','Purchase',{value:Number(result.totalXof),currency:'XOF'});
+      localStorage.setItem(key,'1');
+    }catch(err){console.warn('Meta Purchase event not sent:',err.message);}
+  }
   function setMode(next){mode=next;document.querySelectorAll('.auth-tabs button').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));authForm.elements.fullName.hidden=mode!=='register';authForm.elements.storeName.hidden=mode!=='register';authForm.elements.fullName.required=mode==='register';authForm.elements.password.autocomplete=mode==='register'?'new-password':'current-password';$('#auth-submit').textContent=mode==='register'?'Créer mon compte':mode==='admin'?'Connexion administrateur':'Se connecter';authMessage.textContent=mode==='admin'?'Accès réservé aux comptes administrateur créés par le propriétaire.':'';}
   document.querySelectorAll('.auth-tabs button').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
   authForm.addEventListener('submit',async e=>{e.preventDefault();authMessage.textContent='Connexion en cours…';try{const payload=Object.fromEntries(new FormData(authForm));const data=await api('/api/auth/'+(mode==='register'?'register':'login'),{method:'POST',body:JSON.stringify(payload)});if(mode==='admin'&&data.user.role!=='admin')throw new Error('Ce compte ne possède pas les droits administrateur.');token=data.token;user=data.user;localStorage.setItem('vendora_token',token);await showDashboard();}catch(err){authMessage.textContent=err.message;}});
   $('#logout').addEventListener('click',()=>{localStorage.removeItem('vendora_token');token='';user=null;dashboard.hidden=true;authPanel.hidden=false;});
-  async function showDashboard(){if(!user) user=(await api('/api/me')).user;authPanel.hidden=true;dashboard.hidden=false;$('#welcome').textContent='Bonjour, '+user.full_name;$('#role-label').textContent='ESPACE '+user.role.toUpperCase();buildNav();await renderTab('overview');}
+  async function showDashboard(){if(!user) user=(await api('/api/me')).user;authPanel.hidden=true;dashboard.hidden=false;$('#welcome').textContent='Bonjour, '+user.full_name;$('#role-label').textContent='ESPACE '+user.role.toUpperCase();buildNav();await renderTab('overview');trackConfirmedPurchase();}
   function buildNav(){const tabs=user.role==='vendor'?['overview','products','orders','inbox','profile','assistant']:user.role==='admin'?['overview','vendors','users']:['overview','orders','messages'];const names={overview:'Vue générale',products:'Produits',orders:'Commandes',assistant:'Assistant IA',vendors:'Vendeurs',inbox:'Messages clients',profile:'Boutique',messages:'Contacter une boutique',users:'Comptes utilisateurs'};$('#portal-nav').innerHTML=tabs.map(t=>'<button data-tab="'+t+'" class="'+(t===currentTab?'active':'')+'">'+names[t]+'</button>').join('');$('#portal-nav').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>renderTab(b.dataset.tab)));}
   const money = n => Number(n||0).toLocaleString('fr-FR')+' FCFA';
   function showInvoice(data,targetWindow){
