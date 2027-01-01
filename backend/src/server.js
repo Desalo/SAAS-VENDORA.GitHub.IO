@@ -43,7 +43,7 @@ async function auth(req,res,next) {
 }
 const role = (...roles) => (req,res,next) => roles.includes(req.user.role) ? next() : res.status(403).json({error:'Accès refusé'});
 const vendorEntitlement = asyncRoute(async(req,res,next) => {
- const r=await pool.query("SELECT trial_ends_at,subscription_status,subscription_ends_at FROM users WHERE id=$1 AND role='vendor'",[req.user.id]);
+ const r=await pool.query("SELECT trial_ends_at,subscription_status,subscription_plan_id,subscription_ends_at FROM users WHERE id=$1 AND role='vendor'",[req.user.id]);
  const u=r.rows[0], now=Date.now();
  const trial=u && u.subscription_status==='trial' && u.trial_ends_at && new Date(u.trial_ends_at).getTime()>now;
  const paid=u && u.subscription_status==='active' && u.subscription_ends_at && new Date(u.subscription_ends_at).getTime()>now;
