@@ -278,7 +278,7 @@ app.get('/api/vendor/store-profile',auth,role('vendor'),vendorStore,asyncRoute(a
 app.put('/api/vendor/store-profile',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
   const faq=Array.isArray(req.body.faq)?req.body.faq.slice(0,50).map(x=>({question:clean(x.question,300),answer:clean(x.answer,1000)})).filter(x=>x.question&&x.answer):[];
   const pixelId=clean(req.body.metaPixelId,30);
-  if(pixelId && !/^\\d{5,20}$/.test(pixelId)) return res.status(400).json({error:'Identifiant Pixel Meta invalide : utilisez uniquement les chiffres.'});
+  if(pixelId && !/^\d{5,20}$/.test(pixelId)) return res.status(400).json({error:'Identifiant Pixel Meta invalide : utilisez uniquement les chiffres.'});
   const {rows}=await pool.query('UPDATE stores SET name=$1,description=$2,phone=$3,shipping_info=$4,faq_json=$5,meta_pixel_id=$6,business_address=$7,business_email=$8,business_registration=$9,invoice_note=$10 WHERE id=$11 RETURNING name,description,phone,shipping_info,faq_json,meta_pixel_id,business_address,business_email,business_registration,invoice_note',[
     clean(req.body.name,100)||req.store.name,clean(req.body.description,2000),clean(req.body.phone,40),clean(req.body.shippingInfo,1500),JSON.stringify(faq),pixelId,clean(req.body.businessAddress,300),clean(req.body.businessEmail,160),clean(req.body.businessRegistration,100),clean(req.body.invoiceNote,500),req.store.id]);
   res.json({profile:rows[0]});
