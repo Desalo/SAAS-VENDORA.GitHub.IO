@@ -173,7 +173,7 @@ async function createOrGetInvoice(orderId, storeId) {
     let invoice=(await client.query('SELECT * FROM invoices WHERE order_id=$1',[orderId])).rows[0];
     if(!invoice) {
       const seq=(await client.query('UPDATE stores SET invoice_next_number=invoice_next_number+1 WHERE id=$1 RETURNING invoice_next_number-1 AS number,slug,name,phone,business_address,business_email,business_registration,invoice_note',[storeId])).rows[0];
-      const number='VND-'+String(seq.number).padStart(7,'0');
+      const number='VND-'+String(seq.slug).toUpperCase()+'-'+String(seq.number).padStart(7,'0');
       const items=(await client.query('SELECT product_name,unit_price_xof,quantity,line_total_xof FROM order_items WHERE order_id=$1 ORDER BY id',[orderId])).rows;
       const seller={name:seq.name,phone:seq.phone,address:seq.business_address,email:seq.business_email,registration:seq.business_registration,note:seq.invoice_note};
       const customer={name:order.customer_name,phone:order.customer_phone,email:order.customer_email,address:order.shipping_address};
@@ -196,6 +196,11 @@ app.get('/api/customer/orders/:id/invoice',auth,role('customer'),asyncRoute(asyn
   const result=await createOrGetInvoice(req.params.id,owned.rows[0].store_id);
   if(!result) return res.status(404).json({error:'Facture introuvable'});
   res.json(result);
+}));
+app.get('/api/customer/orders/:id/pixel-confirmation',auth,role('customer'),asyncRoute(async(req,res)=>{
+  const {rows}=await pool.query('SELECT o.payment_status,o.total_xof,s.meta_pixel_id FROM orders o JOIN stores s ON s.id=o.store_id WHERE o.id=$1 AND o.customer_id=$2',[req.params.id,req.user.id]);
+  if(!rows[0]) return res.status(404).json({error:'Commande introuvable'});
+  res.json({paid:rows[0].payment_status==='paid',pixelId:rows[0].meta_pixel_id,totalXof:rows[0].total_xof,currency:'XOF'});
 }));
 
 
