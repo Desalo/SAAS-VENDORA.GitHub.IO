@@ -13,7 +13,7 @@
   }
   async function trackConfirmedPurchase(){
     const params=new URLSearchParams(location.search),orderId=params.get('order'),provider=params.get('payment');
-    if(!orderId||!['fedapay','stripe'].includes(provider)||!user||user.role!=='customer')return;
+    if(!orderId||!['fedapay','stripe'].includes(provider)||!user||user.role!=='customer'||localStorage.getItem('vendora_meta_consent')!=='accepted')return;
     const key='vendora_purchase_'+orderId;if(localStorage.getItem(key))return;
     try{
       let result;
