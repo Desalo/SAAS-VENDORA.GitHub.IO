@@ -26,6 +26,8 @@ jobs:
           node --check src/server.js
           node --check src/db.js
           node --check src/create-admin.js
+          node --check ../espace.js
+          node --check ../boutiques.js
       - name: Tests
         working-directory: backend
         run: npm test
