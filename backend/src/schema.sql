@@ -128,3 +128,27 @@ DO $$ BEGIN
  ALTER TABLE users ADD CONSTRAINT users_subscription_period_check CHECK (subscription_period IS NULL OR subscription_period IN ('monthly','annual'));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 CREATE INDEX IF NOT EXISTS users_vendor_trial_idx ON users(role,trial_ends_at);
+
+
+-- Paramètres Pixel Meta et informations commerciales pour les factures simples.
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS meta_pixel_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS business_address TEXT NOT NULL DEFAULT '';
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS business_email TEXT NOT NULL DEFAULT '';
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS business_registration TEXT NOT NULL DEFAULT '';
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS invoice_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS invoice_next_number BIGINT NOT NULL DEFAULT 1;
+
+CREATE TABLE IF NOT EXISTS invoices (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  store_id UUID NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  order_id UUID NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+  invoice_number TEXT NOT NULL UNIQUE,
+  issued_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  seller_snapshot JSONB NOT NULL,
+  customer_snapshot JSONB NOT NULL,
+  items_snapshot JSONB NOT NULL,
+  subtotal_xof BIGINT NOT NULL,
+  total_xof BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS invoices_store_idx ON invoices(store_id, issued_at DESC);
