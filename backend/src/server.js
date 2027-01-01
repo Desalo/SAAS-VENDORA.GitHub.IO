@@ -107,7 +107,7 @@ app.get('/api/stores', asyncRoute(async(req,res)=>{
   res.json({stores:rows});
 }));
 app.get('/api/stores/:slug', asyncRoute(async(req,res)=>{
-  const {rows}=await pool.query("SELECT s.id,s.name,s.slug,s.description,s.phone,s.shipping_info,s.faq_json FROM stores s JOIN users u ON u.id=s.owner_id WHERE s.slug=$1 AND ((u.subscription_status='trial' AND u.trial_ends_at>NOW()) OR (u.subscription_status='active' AND u.subscription_ends_at>NOW()))",[req.params.slug]);
+  const {rows}=await pool.query("SELECT s.id,s.name,s.slug,s.description,s.phone,s.shipping_info,s.faq_json,s.meta_pixel_id FROM stores s JOIN users u ON u.id=s.owner_id WHERE s.slug=$1 AND ((u.subscription_status='trial' AND u.trial_ends_at>NOW()) OR (u.subscription_status='active' AND u.subscription_ends_at>NOW()))",[req.params.slug]);
   if(!rows[0]) return res.status(404).json({error:'Boutique introuvable'}); res.json({store:rows[0]});
 }));
 app.get('/api/stores/:slug/products', asyncRoute(async(req,res)=>{
@@ -164,6 +164,40 @@ app.patch('/api/vendor/orders/:id/status',auth,role('vendor'),vendorStore,asyncR
   const {rows}=await pool.query('UPDATE orders SET status=$1 WHERE id=$2 AND store_id=$3 RETURNING *',[req.body.status,req.params.id,req.store.id]);
   if(!rows[0]) return res.status(404).json({error:'Commande introuvable'}); res.json({order:rows[0]});
 }));
+async function createOrGetInvoice(orderId, storeId) {
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const order=(await client.query('SELECT o.*,u.email AS customer_email,s.name AS store_name,s.slug,s.phone,s.business_address,s.business_email,s.business_registration,s.invoice_note FROM orders o JOIN users u ON u.id=o.customer_id JOIN stores s ON s.id=o.store_id WHERE o.id=$1 AND o.store_id=$2 FOR UPDATE OF o',[orderId,storeId])).rows[0];
+    if(!order) { await client.query('ROLLBACK'); return null; }
+    let invoice=(await client.query('SELECT * FROM invoices WHERE order_id=$1',[orderId])).rows[0];
+    if(!invoice) {
+      const seq=(await client.query('UPDATE stores SET invoice_next_number=invoice_next_number+1 WHERE id=$1 RETURNING invoice_next_number-1 AS number,slug,name,phone,business_address,business_email,business_registration,invoice_note',[storeId])).rows[0];
+      const number='VND-'+String(seq.number).padStart(7,'0');
+      const items=(await client.query('SELECT product_name,unit_price_xof,quantity,line_total_xof FROM order_items WHERE order_id=$1 ORDER BY id',[orderId])).rows;
+      const seller={name:seq.name,phone:seq.phone,address:seq.business_address,email:seq.business_email,registration:seq.business_registration,note:seq.invoice_note};
+      const customer={name:order.customer_name,phone:order.customer_phone,email:order.customer_email,address:order.shipping_address};
+      invoice=(await client.query('INSERT INTO invoices(store_id,order_id,invoice_number,seller_snapshot,customer_snapshot,items_snapshot,subtotal_xof,total_xof) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',[storeId,orderId,number,JSON.stringify(seller),JSON.stringify(customer),JSON.stringify(items),order.subtotal_xof,order.total_xof])).rows[0];
+    }
+    const items=invoice.items_snapshot;
+    await client.query('COMMIT');
+    return {invoice:{id:invoice.id,number:invoice.invoice_number,issuedAt:invoice.issued_at,seller:invoice.seller_snapshot,customer:invoice.customer_snapshot,items,subtotalXof:invoice.subtotal_xof,totalXof:invoice.total_xof,currency:'XOF',paymentStatus:order.payment_status,orderId:order.id}};
+  } catch(e) { await client.query('ROLLBACK'); throw e; }
+  finally { client.release(); }
+}
+app.get('/api/vendor/orders/:id/invoice',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
+  const result=await createOrGetInvoice(req.params.id,req.store.id);
+  if(!result) return res.status(404).json({error:'Commande introuvable'});
+  res.json(result);
+}));
+app.get('/api/customer/orders/:id/invoice',auth,role('customer'),asyncRoute(async(req,res)=>{
+  const owned=await pool.query('SELECT store_id FROM orders WHERE id=$1 AND customer_id=$2',[req.params.id,req.user.id]);
+  if(!owned.rows[0]) return res.status(404).json({error:'Commande introuvable'});
+  const result=await createOrGetInvoice(req.params.id,owned.rows[0].store_id);
+  if(!result) return res.status(404).json({error:'Facture introuvable'});
+  res.json(result);
+}));
+
 
 // Espace client : création de commande avec relecture des prix/stock en base et décrément atomique.
 app.post('/api/orders',auth,role('customer'),asyncRoute(async(req,res)=>{
@@ -239,12 +273,14 @@ app.post('/api/vendor/ai/reply',auth,role('vendor'),vendorStore,aiLimiter,asyncR
 
 // Informations commerciales qui alimentent la base de connaissance de l’assistant.
 app.get('/api/vendor/store-profile',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
-  const {rows}=await pool.query('SELECT name,description,phone,shipping_info,faq_json FROM stores WHERE id=$1',[req.store.id]); res.json({profile:rows[0]});
+  const {rows}=await pool.query('SELECT name,description,phone,shipping_info,faq_json,meta_pixel_id,business_address,business_email,business_registration,invoice_note FROM stores WHERE id=$1',[req.store.id]); res.json({profile:rows[0]});
 }));
 app.put('/api/vendor/store-profile',auth,role('vendor'),vendorStore,asyncRoute(async(req,res)=>{
   const faq=Array.isArray(req.body.faq)?req.body.faq.slice(0,50).map(x=>({question:clean(x.question,300),answer:clean(x.answer,1000)})).filter(x=>x.question&&x.answer):[];
-  const {rows}=await pool.query('UPDATE stores SET name=$1,description=$2,phone=$3,shipping_info=$4,faq_json=$5 WHERE id=$6 RETURNING name,description,phone,shipping_info,faq_json',[
-    clean(req.body.name,100)||req.store.name,clean(req.body.description,2000),clean(req.body.phone,40),clean(req.body.shippingInfo,1500),JSON.stringify(faq),req.store.id]);
+  const pixelId=clean(req.body.metaPixelId,30);
+  if(pixelId && !/^\\d{5,20}$/.test(pixelId)) return res.status(400).json({error:'Identifiant Pixel Meta invalide : utilisez uniquement les chiffres.'});
+  const {rows}=await pool.query('UPDATE stores SET name=$1,description=$2,phone=$3,shipping_info=$4,faq_json=$5,meta_pixel_id=$6,business_address=$7,business_email=$8,business_registration=$9,invoice_note=$10 WHERE id=$11 RETURNING name,description,phone,shipping_info,faq_json,meta_pixel_id,business_address,business_email,business_registration,invoice_note',[
+    clean(req.body.name,100)||req.store.name,clean(req.body.description,2000),clean(req.body.phone,40),clean(req.body.shippingInfo,1500),JSON.stringify(faq),pixelId,clean(req.body.businessAddress,300),clean(req.body.businessEmail,160),clean(req.body.businessRegistration,100),clean(req.body.invoiceNote,500),req.store.id]);
   res.json({profile:rows[0]});
 }));
 
